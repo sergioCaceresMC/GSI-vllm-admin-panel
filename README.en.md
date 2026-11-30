@@ -247,6 +247,59 @@ List models with `GET /api/models`. Send `POST /api/models/{id}/actions` with `{
 
 **VRAM only** disables weight offloading and is the default for existing configurations. To move some weights to RAM, select **VRAM + RAM** and specify GiB per GPU. In the API, use `"memory_mode":"vram_ram"` and `"cpu_offload_gb":4` for 4 GiB. The change takes effect on the next instance start. Accessing weights from RAM can increase latency.
 
+### LiteLLM on port 8000
+
+LAN or VPN clients use `http://SERVER_IP:8000/v1` with a Bearer token. The primary engine moves to `127.0.0.1:8001` and other models keep their internal ports. The panel continues to check the engine directly. Before migration, restrict inbound TCP 8000 to the authorized LAN or VPN, verify that port `8001` is free, and check that API names are unique.
+
+Run these commands from the repository. Skip `useradd` if the service account already exists. Use Python 3.10 for the gateway environment.
+
+```bash
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vllm-gateway
+sudo install -d -m 0755 /usr/local/libexec/vllm-admin-gateway /opt/vllm-gateway
+sudo install -m 0644 gateway/server.py gateway/sync.py /usr/local/libexec/vllm-admin-gateway/
+sudo install -m 0644 systemd/vllm-litellm{,-sync}.service systemd/vllm-litellm-sync.timer /etc/systemd/system/
+sudo install -m 0755 scripts/vllm-save-config /usr/local/sbin/vllm-save-config
+sudo uv venv --python /usr/bin/python3.10 /opt/vllm-gateway/.venv
+sudo uv pip sync --python /opt/vllm-gateway/.venv/bin/python gateway/requirements.lock
+sudo python3 /usr/local/libexec/vllm-admin-gateway/sync.py --check
+```
+
+Create `/etc/vllm-admin/gateway.env`, owned by `root:root` with mode `0600`. Set `VLLM_GATEWAY_KEY=<key>` to a random value of at least 32 characters without spaces. You can generate one with `openssl rand -hex 32`. Share it with clients over a secure channel.
+
+Back up your existing units and drop-ins. Create `/etc/vllm-admin/gateway-backends.env` with these values:
+
+```ini
+VLLM_PORT=8001
+VLLM_HOST=127.0.0.1
+```
+
+For `vllm.service`, `vllm@.service`, and `vllm-admin.service`, create a `99-litellm.conf` drop-in with the following block. Keep any existing drop-ins for the engine user and environment.
+
+```ini
+[Service]
+EnvironmentFile=/etc/vllm-admin/gateway-backends.env
+```
+
+Reload systemd and restart the primary engine, active additional engines, and the panel. Wait for HTTP 200 from the primary engine health endpoint and check the panel status before starting the gateway on port 8000.
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart vllm.service vllm-admin.service
+# If Gemma is active, apply its loopback configuration too.
+sudo systemctl try-restart vllm@gemma3.service
+curl -fsS http://127.0.0.1:8001/health
+sudo touch /etc/vllm-admin/gateway.enabled
+sudo systemctl start vllm-litellm-sync.service
+sudo systemctl enable --now vllm-litellm.service
+sudo systemctl enable --now vllm-litellm-sync.timer
+```
+
+From a LAN or VPN client, call `/v1/models` with `Authorization: Bearer <key>` and test chat on both aliases. In LangChain, use `ChatOpenAI(base_url="http://SERVER_IP:8000/v1", model="gsi-vllm-gemma", api_key=os.environ["VLLM_GATEWAY_KEY"])`. The client key permits model discovery and chat requests.
+
+The timer applies route changes automatically when models are registered, renamed, or deleted. To apply a name or port change to a running engine, restart it. Synchronization can interrupt an ongoing response. Check errors with `journalctl -u vllm-litellm-sync.service -u vllm-litellm.service`. After a rollback, fix the catalog or remove `/var/lib/vllm-admin-gateway/rejected.yaml` to retry once the external issue is resolved.
+
+To roll back, disable and stop the timer and gateway, remove the `gateway.enabled` marker, then remove only the three `99-litellm.conf` drop-ins added for this migration. Reload systemd, restart the primary engine and panel, and check the previous URL. Restart additional instances that need their previous configuration restored.
+
 ### Automatic tool calling
 
 Under **Configuración de vLLM**, choose a mode for **Llamadas automáticas a herramientas**:

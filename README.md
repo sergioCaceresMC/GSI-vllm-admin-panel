@@ -247,6 +247,59 @@ Consulta el catálogo en `GET /api/models`. Para gestionar un modelo, envía `PO
 
 El modo **Solo VRAM** desactiva el offload de pesos y se aplica por defecto a las configuraciones antiguas. Para reservar RAM para una parte de los pesos, elige **VRAM + RAM** e indica los GiB por GPU. En la API usa `"memory_mode":"vram_ram"` y `"cpu_offload_gb":4` para 4 GiB. El cambio se aplica en el siguiente arranque de esa instancia. El acceso a los pesos desde RAM puede aumentar la latencia.
 
+### LiteLLM en el puerto 8000
+
+Con esta migración, los clientes de la LAN o VPN usan `http://IP_DEL_EQUIPO:8000/v1` con un token Bearer. El modelo principal pasa a `127.0.0.1:8001` y los demás conservan sus puertos internos. El panel sigue leyendo el estado directamente del motor. Antes de migrar, limita el acceso entrante a TCP 8000 a la LAN o VPN autorizada y comprueba que `8001` esté libre y que los nombres de API sean únicos.
+
+Desde el repositorio, prepara LiteLLM y sus unidades. Si la cuenta de servicio ya existe, omite `useradd`. Usa Python 3.10 en el entorno del proxy.
+
+```bash
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vllm-gateway
+sudo install -d -m 0755 /usr/local/libexec/vllm-admin-gateway /opt/vllm-gateway
+sudo install -m 0644 gateway/server.py gateway/sync.py /usr/local/libexec/vllm-admin-gateway/
+sudo install -m 0644 systemd/vllm-litellm{,-sync}.service systemd/vllm-litellm-sync.timer /etc/systemd/system/
+sudo install -m 0755 scripts/vllm-save-config /usr/local/sbin/vllm-save-config
+sudo uv venv --python /usr/bin/python3.10 /opt/vllm-gateway/.venv
+sudo uv pip sync --python /opt/vllm-gateway/.venv/bin/python gateway/requirements.lock
+sudo python3 /usr/local/libexec/vllm-admin-gateway/sync.py --check
+```
+
+Crea `/etc/vllm-admin/gateway.env` con propietario `root:root` y permisos `0600`. Guarda ahí `VLLM_GATEWAY_KEY=<clave>`. Usa una clave aleatoria de al menos 32 caracteres sin espacios, por ejemplo con `openssl rand -hex 32`. Entrega la clave a los clientes por un canal seguro.
+
+Haz copia de tus unidades y *drop-ins* actuales. Crea `/etc/vllm-admin/gateway-backends.env` con este contenido:
+
+```ini
+VLLM_PORT=8001
+VLLM_HOST=127.0.0.1
+```
+
+En `vllm.service`, `vllm@.service` y `vllm-admin.service`, crea un *drop-in* `99-litellm.conf` con el siguiente bloque. Conserva los *drop-ins* existentes del usuario, el entorno y la instalación del motor.
+
+```ini
+[Service]
+EnvironmentFile=/etc/vllm-admin/gateway-backends.env
+```
+
+Recarga systemd, reinicia el motor principal, las instancias adicionales activas y el panel. Espera el HTTP 200 del motor principal y comprueba el estado del panel antes de ocupar el puerto 8000.
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart vllm.service vllm-admin.service
+# Si Gemma está activa, aplica también su configuración de loopback.
+sudo systemctl try-restart vllm@gemma3.service
+curl -fsS http://127.0.0.1:8001/health
+sudo touch /etc/vllm-admin/gateway.enabled
+sudo systemctl start vllm-litellm-sync.service
+sudo systemctl enable --now vllm-litellm.service
+sudo systemctl enable --now vllm-litellm-sync.timer
+```
+
+Desde un cliente de la LAN o VPN, consulta `/v1/models` con `Authorization: Bearer <clave>` y prueba chat con ambos nombres de API. En LangChain configura `ChatOpenAI(base_url="http://IP_DEL_EQUIPO:8000/v1", model="gsi-vllm-gemma", api_key=os.environ["VLLM_GATEWAY_KEY"])`. La clave del cliente solo permite listar modelos y enviar peticiones de chat.
+
+Tras un alta, cambio de nombre o baja, el temporizador vuelve a aplicar las rutas automáticamente. Cambiar el nombre o el puerto de un motor requiere aplicar su configuración mediante un reinicio. La sincronización puede interrumpir una respuesta en curso. Consulta errores con `journalctl -u vllm-litellm-sync.service -u vllm-litellm.service`. Si se restauró la configuración anterior, corrige el catálogo o, después de corregir el problema externo, retira `/var/lib/vllm-admin-gateway/rejected.yaml` para reintentar.
+
+Para revertir, deshabilita y detén el temporizador y el proxy, retira el marcador `gateway.enabled` y quita únicamente los tres *drop-ins* `99-litellm.conf` que añadiste. Recarga systemd, reinicia el motor principal y el panel y comprueba la URL anterior. Reinicia las instancias adicionales que deban recuperar su configuración previa.
+
 ### Llamadas automáticas a herramientas
 
 En **Configuración de vLLM**, elige el modo de **Llamadas automáticas a herramientas**:
