@@ -245,6 +245,8 @@ The existing model appears as `default`. Each additional model uses an explicit,
 
 List models with `GET /api/models`. Send `POST /api/models/{id}/actions` with `{"action":"start"}`, `stop`, `restart`, or `status`. Poll readiness through `GET /api/models/{id}/status` and set startup at boot through `PUT /api/models/{id}/autostart` with `{"enabled":true}`. Registration and editing contracts are available in `/docs`. Set each instance's GPU memory fraction to suit the shared GPU and check each port for readiness before sending requests.
 
+**VRAM only** disables weight offloading and is the default for existing configurations. To move some weights to RAM, select **VRAM + RAM** and specify GiB per GPU. In the API, use `"memory_mode":"vram_ram"` and `"cpu_offload_gb":4` for 4 GiB. The change takes effect on the next instance start. Accessing weights from RAM can increase latency.
+
 ### Automatic tool calling
 
 Under **Configuración de vLLM**, choose a mode for **Llamadas automáticas a herramientas**:

@@ -3,6 +3,7 @@
 import fcntl
 import grp
 import json
+import math
 import os
 import re
 import stat
@@ -23,7 +24,9 @@ REQUIRED_KEYS = {
     "max_num_seqs",
     "auto_start",
 }
-OPTIONAL_KEYS = {"enable_auto_tool_choice", "tool_call_parser"}
+OPTIONAL_KEYS = {
+    "enable_auto_tool_choice", "tool_call_parser", "memory_mode", "cpu_offload_gb",
+}
 
 
 def validate(config):
@@ -80,6 +83,18 @@ def validate(config):
         not isinstance(parser, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", parser)
     ):
         raise ValueError("Selecciona un analizador válido para las llamadas a herramientas")
+
+
+    memory_mode = config.get("memory_mode", "vram")
+    if memory_mode not in ("vram", "vram_ram"):
+        raise ValueError("Modo de memoria no válido")
+    offload = config.get("cpu_offload_gb", 0)
+    if type(offload) not in (int, float) or not math.isfinite(offload) or offload < 0:
+        raise ValueError("Cantidad de RAM en GiB no válida")
+    if memory_mode == "vram_ram" and offload == 0:
+        raise ValueError("Introduce una cantidad positiva de RAM en GiB")
+    if memory_mode == "vram" and offload:
+        raise ValueError("Selecciona VRAM + RAM para usar offload")
 
 
 def write_json(path, config):
@@ -222,6 +237,6 @@ if __name__ == "__main__":
     except RequestError as error:
         print(str(error), file=sys.stderr)
         sys.exit(error.code)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except (RuntimeError, OSError, OverflowError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

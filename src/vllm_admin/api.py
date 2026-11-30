@@ -1,6 +1,9 @@
+import math
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Path, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
@@ -33,6 +36,21 @@ class VLLMConfig(BaseModel):
         default=None, validate_default=True, pattern=r"^[A-Za-z0-9_]{1,64}$",
     )
 
+    memory_mode: Literal["vram", "vram_ram"] | None = None
+    cpu_offload_gb: float | None = Field(
+        default=None, ge=0, strict=True, allow_inf_nan=False, validate_default=True,
+    )
+
+    @field_validator("cpu_offload_gb")
+    @classmethod
+    def validate_cpu_offload(cls, value: float | None, info: ValidationInfo) -> float | None:
+        if info.data.get("memory_mode") == "vram_ram":
+            if not value:
+                raise ValueError("Introduce una cantidad positiva de RAM en GiB")
+        elif value:
+            raise ValueError("Selecciona VRAM + RAM para usar offload")
+        return value
+
     @field_validator("tool_call_parser")
     @classmethod
     def validate_tool_call_parser(cls, value: str | None, info: ValidationInfo) -> str | None:
@@ -54,6 +72,15 @@ class AutoStartConfig(BaseModel):
 
 async def operation_failed(_request: Request, exc: OperationFailed):
     return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+
+async def invalid_request(_request: Request, exc: RequestValidationError):
+    errors = jsonable_encoder(exc.errors())
+    for error in errors:
+        value = error.get("input")
+        if isinstance(value, float) and not math.isfinite(value):
+            error["input"] = None
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @router.get("/config")

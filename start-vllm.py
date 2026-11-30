@@ -65,6 +65,9 @@ def main(model_id=None):
         "--enforce-eager",
     ]
 
+    if config.get("memory_mode") == "vram_ram":
+        args.extend(["--cpu-offload-gb", str(config["cpu_offload_gb"])])
+
     if tool_call_parser:
         args.extend(["--enable-auto-tool-choice", "--tool-call-parser", tool_call_parser])
 

@@ -245,6 +245,8 @@ El modelo existente aparece como `default`. Cada modelo adicional usa un puerto 
 
 Consulta el catálogo en `GET /api/models`. Para gestionar un modelo, envía `POST /api/models/{id}/actions` con `{"action":"start"}`, `stop`, `restart` o `status`. Consulta la disponibilidad con `GET /api/models/{id}/status` y configura el inicio automático con `PUT /api/models/{id}/autostart` y `{"enabled":true}`. Los contratos de alta y edición están disponibles en `/docs`. Ajusta la fracción de VRAM de cada instancia al compartir GPU y comprueba la disponibilidad de cada puerto antes de enviar peticiones.
 
+El modo **Solo VRAM** desactiva el offload de pesos y se aplica por defecto a las configuraciones antiguas. Para reservar RAM para una parte de los pesos, elige **VRAM + RAM** e indica los GiB por GPU. En la API usa `"memory_mode":"vram_ram"` y `"cpu_offload_gb":4` para 4 GiB. El cambio se aplica en el siguiente arranque de esa instancia. El acceso a los pesos desde RAM puede aumentar la latencia.
+
 ### Llamadas automáticas a herramientas
 
 En **Configuración de vLLM**, elige el modo de **Llamadas automáticas a herramientas**:
