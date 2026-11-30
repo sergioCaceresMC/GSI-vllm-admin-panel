@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>vLLM Admin</title>
-    <link rel="stylesheet" href="/static/dashboard.css?v=4" />
+    <link rel="stylesheet" href="/static/dashboard.css?v=5" />
   </head>
   <body>
     <main class="dashboard">
@@ -17,6 +17,11 @@
       </header>
 
       <section class="panel service" aria-label="Controles del servidor">
+        <div class="model-picker">
+          <label for="model-select">Modelos registrados</label>
+          <select id="model-select" disabled></select>
+          <button type="button" id="new-model">Añadir modelo</button>
+        </div>
         <div class="service-actions">
           <button type="button" data-service-action="start">Iniciar</button>
           <button type="button" data-service-action="stop">Detener</button>
@@ -26,6 +31,7 @@
           <input type="checkbox" role="switch" id="autostart" />
           Inicio automático
         </label>
+        <p id="service-message" role="status"></p>
       </section>
 
       <section class="panel metrics" aria-labelledby="metrics-heading">
@@ -61,7 +67,15 @@
       <section class="panel configuration" aria-labelledby="config-heading">
         <h2 id="config-heading">Configuración de vLLM</h2>
 
-        <div class="config-fields">
+        <fieldset class="config-fields" id="config-fields" disabled>
+          <label id="model-id-field" for="model-id" hidden>
+            Identificador
+            <input id="model-id" type="text" maxlength="64" />
+          </label>
+          <label for="model-port">
+            Puerto de inferencia
+            <input id="model-port" type="number" min="1024" max="65535" step="1" />
+          </label>
           <label class="model-field" for="model">
             Modelo
             <input id="model" type="text" />
@@ -78,6 +92,17 @@
               max="1"
               step="any"
             />
+          </label>
+          <label for="memory_mode">
+            Memoria para los pesos
+            <select id="memory_mode">
+              <option value="vram">Solo VRAM</option>
+              <option value="vram_ram">VRAM + RAM</option>
+            </select>
+          </label>
+          <label id="ram-offload-field" for="cpu_offload_gb" hidden>
+            RAM para pesos (GiB por GPU)
+            <input id="cpu_offload_gb" type="number" min="0" step="any" disabled />
           </label>
           <label for="max_model_len">
             Contexto máximo (-1 para automático)
@@ -99,18 +124,19 @@
             Analizador de herramientas
             <input id="tool_call_parser" type="text" maxlength="64" placeholder="qwen3_coder" disabled />
           </label>
-        </div>
+        </fieldset>
 
         <div class="config-actions">
           <button type="button" id="save-config">Guardar</button>
           <button type="button" id="apply-config" class="primary">
             Guardar y reiniciar
           </button>
+          <button type="button" id="delete-model" hidden>Eliminar</button>
         </div>
         <p id="config-message" role="status"></p>
       </section>
     </main>
 
-    <script type="module" src="/static/dashboard.js?v=4"></script>
+    <script type="module" src="/static/dashboard.js?v=5"></script>
   </body>
 </html>

@@ -104,6 +104,26 @@ h2 {
   background: var(--color-background);
 }
 
+.model-picker {
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.375rem 0.5rem;
+  align-items: end;
+}
+
+.model-picker label {
+  grid-column: 1 / -1;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.model-picker select {
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-field);
+}
+
 .service-actions,
 .config-actions {
   display: flex;
@@ -175,7 +195,9 @@ h2 {
 }
 
 .status[data-state="ready"] { color: var(--color-ready); }
+.status[data-state="stopping"],
 .status[data-state="starting"] { color: var(--color-starting); }
+.status[data-state="failed"],
 .status[data-state="error"] { color: var(--color-error); }
 
 .metrics {
@@ -223,8 +245,10 @@ dd {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.875rem 1rem;
-  margin-block: 1rem 1.25rem;
-  padding-block-start: 1.125rem;
+  min-inline-size: 0;
+  margin: 1rem 0 1.25rem;
+  padding: 1.125rem 0 0;
+  border: 0;
   border-top: 1px solid var(--color-line);
 }
 
@@ -234,12 +258,17 @@ dd {
   gap: 0.375rem;
 }
 
+.config-fields label[hidden] {
+  display: none;
+}
+
 .model-field {
   grid-column: 1 / -1;
 }
 
 .config-fields input,
 .config-fields select,
+.model-picker select,
 button {
   min-height: 2.75rem;
   border: 0px solid var(--color-control-border);
@@ -280,6 +309,11 @@ button.primary {
   color: var(--color-on-accent);
 }
 
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 button.primary:hover {
   border-color: var(--color-accent-hover);
   background: var(--color-accent-hover);
@@ -296,6 +330,11 @@ button.primary:hover {
   border-top: 1px solid var(--color-line);
 }
 
+#service-message:not(:empty) {
+  flex-basis: 100%;
+}
+
+#service-message:not(:empty),
 #config-message:not(:empty) {
   margin-block-start: 0.875rem;
   color: var(--color-muted);
@@ -321,6 +360,7 @@ button.primary:hover {
     flex: 1 1 auto;
   }
 
+  .model-picker,
   .config-fields {
     grid-template-columns: minmax(0, 1fr);
   }

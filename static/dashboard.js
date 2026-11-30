@@ -1,67 +1,74 @@
 import {
+  createModel,
+  deleteModel,
   getAutoStart,
-  getConfig,
   getMetrics,
+  getModels,
   getStatus,
   putAutoStart,
   putConfig,
   requireOk,
   serviceAction,
-} from "./api.js?v=4";
+} from "./api.js?v=5";
 
-async function updateStatus() {
-  const status = document.getElementById("status");
+const field = (id) => document.getElementById(id);
+const selector = field("model-select");
+const modelIdField = field("model-id");
+const portField = field("model-port");
+const autoStart = field("autostart");
+const configMessage = field("config-message");
+const serviceMessage = field("service-message");
+const toolChoice = field("enable_auto_tool_choice");
+const toolParser = field("tool_call_parser");
+const memoryMode = field("memory_mode");
+const offload = field("cpu_offload_gb");
+const serviceButtons = document.querySelectorAll("[data-service-action]");
+const configFields = field("config-fields");
 
-  try {
-    const response = await getStatus();
+const stateLabels = {
+  ready: "Modelo disponible",
+  starting: "Cargando modelo",
+  stopped: "Servicio detenido",
+  stopping: "Deteniendo servicio",
+  failed: "El servicio ha fallado",
+  error: "Error consultando el estado",
+};
 
-    if (!response.ok) {
-      throw new Error("Error consultando el estado");
-    }
+const models = new Map();
+const states = new Map();
+let selectedId = "";
+let creating = false;
+let busy = false;
+let autoStartKnown = false;
+let selectionVersion = 0;
 
-    const data = await response.json();
+function drawStatus() {
+  const status = field("status");
+  const state = states.get(selectedId);
+  status.dataset.state = state ?? "";
+  const text = creating ? "Nuevo modelo" : stateLabels[state] ?? "Consultando…";
+  if (status.textContent !== text) status.textContent = text;
 
-    let text = "";
-
-    switch (data.state) {
-      case "ready":
-        text = "Modelo disponible";
-        break;
-
-      case "starting":
-        text = "Servicio activo, esperando al modelo";
-        break;
-
-      case "stopped":
-        text = "Servicio detenido";
-        break;
-
-      default:
-        text = "Estado desconocido";
-    }
-
-    status.dataset.state = data.state;
-    if (status.textContent !== text) {
-      status.textContent = text;
-    }
-  } catch (error) {
-    status.dataset.state = "error";
-    if (status.textContent !== "Error de conexión") {
-      status.textContent = "Error de conexión";
-    }
+  for (const option of selector.options) {
+    const model = models.get(option.value);
+    if (!model) continue;
+    const label = stateLabels[states.get(model.id)] ?? "Consultando…";
+    option.textContent = `${model.served_model_name} (${model.id}) · ${model.port} · ${label}`;
   }
 }
 
-async function action(command) {
-  try {
-    const response = await serviceAction(command);
-
-    await requireOk(response, "No se pudo controlar el servicio");
-
-    await updateStatus();
-  } catch (error) {
-    alert("Error: " + error.message);
-  }
+async function pollStates() {
+  await Promise.all(Array.from(models.keys(), async (id) => {
+    try {
+      const response = await getStatus(id);
+      await requireOk(response, "No se pudo consultar el estado");
+      if (models.has(id)) states.set(id, (await response.json()).state);
+    } catch {
+      if (models.has(id)) states.set(id, "error");
+    }
+  }));
+  drawStatus();
+  setTimeout(pollStates, 3000);
 }
 
 async function updateMetrics() {
@@ -95,133 +102,194 @@ async function updateMetrics() {
   }
 }
 
-let currentConfig = null;
-const toolChoice = document.getElementById("enable_auto_tool_choice");
-const toolParser = document.getElementById("tool_call_parser");
-
-function updateToolParser() {
+function updateFields() {
   toolParser.disabled = toolChoice.value !== "true";
+  offload.disabled = memoryMode.value !== "vram_ram";
+  field("ram-offload-field").hidden = offload.disabled;
 }
 
-toolChoice.addEventListener("change", updateToolParser);
+function updateControls() {
+  const hasModel = models.has(selectedId);
+  configFields.disabled = busy || (!hasModel && !creating);
+  selector.disabled = busy || models.size === 0;
+  field("new-model").disabled = busy;
+  for (const button of serviceButtons) button.disabled = busy || !hasModel;
+  autoStart.disabled = busy || !hasModel || !autoStartKnown;
+  field("save-config").disabled = busy || (!hasModel && !creating);
+  field("apply-config").disabled = busy || (!hasModel && !creating);
+  field("apply-config").textContent = creating ? "Guardar e iniciar" : "Guardar y reiniciar";
+  field("delete-model").hidden = !hasModel || selectedId === "default";
+  field("delete-model").disabled = busy;
+  field("model-id-field").hidden = !creating;
+  portField.readOnly = selectedId === "default";
+}
 
-async function loadConfig() {
-  const response = await getConfig();
+function renderSelector() {
+  const placeholder = new Option("Selecciona un modelo", "", false, creating);
+  placeholder.disabled = true;
+  selector.replaceChildren(placeholder);
+  for (const id of models.keys()) selector.add(new Option("", id));
+  selector.value = selectedId;
+  drawStatus();
+}
 
-  if (!response.ok) {
-    throw new Error("No se pudo cargar la configuración");
+function populateConfig(config) {
+  for (const name of ["model", "served_model_name", "gpu_memory_utilization",
+    "max_model_len", "max_num_seqs"]) {
+    field(name).value = config[name] ?? "";
   }
-
-  currentConfig = await response.json();
-
-  document.getElementById("model").value = currentConfig.model;
-
-  document.getElementById("served_model_name").value =
-    currentConfig.served_model_name;
-
-  document.getElementById("gpu_memory_utilization").value =
-    currentConfig.gpu_memory_utilization;
-
-  document.getElementById("max_model_len").value =
-    currentConfig.max_model_len;
-
-  document.getElementById("max_num_seqs").value =
-    currentConfig.max_num_seqs;
-  toolChoice.value = String(currentConfig.enable_auto_tool_choice ?? "");
-  toolParser.value = currentConfig.tool_call_parser ?? "";
-  updateToolParser();
+  modelIdField.value = "";
+  portField.value = config.port ?? "";
+  toolChoice.value = String(config.enable_auto_tool_choice ?? "");
+  toolParser.value = config.tool_call_parser ?? "";
+  memoryMode.value = config.memory_mode ?? "vram";
+  offload.value = config.cpu_offload_gb ?? "";
+  updateFields();
 }
 
-async function saveConfig() {
-  const config = {
-    ...currentConfig,
+async function loadAutoStart(id, version) {
+  try {
+    const response = await getAutoStart(id);
+    await requireOk(response, "No se pudo consultar el inicio automático");
+    const data = await response.json();
+    if (version === selectionVersion) {
+      autoStart.checked = data.enabled;
+      autoStartKnown = true;
+    }
+  } catch (error) {
+    if (version === selectionVersion) serviceMessage.textContent = error.message;
+  } finally {
+    updateControls();
+  }
+}
 
-    model: document.getElementById("model").value,
+function selectModel(id) {
+  selectionVersion += 1;
+  selectedId = id;
+  creating = !id;
+  autoStartKnown = false;
+  autoStart.checked = false;
+  configMessage.textContent = "";
+  serviceMessage.textContent = "";
+  populateConfig(models.get(id) ?? {});
+  renderSelector();
+  updateControls();
+  if (id) loadAutoStart(id, selectionVersion);
+  else modelIdField.focus();
+}
 
-    served_model_name: document.getElementById("served_model_name").value,
-
-    gpu_memory_utilization: document.getElementById("gpu_memory_utilization").valueAsNumber,
-    max_model_len: document.getElementById("max_model_len").valueAsNumber,
-    max_num_seqs: document.getElementById("max_num_seqs").valueAsNumber,
+function readConfig() {
+  return {
+    model: field("model").value.trim(),
+    served_model_name: field("served_model_name").value.trim(),
+    gpu_memory_utilization: field("gpu_memory_utilization").valueAsNumber,
+    max_model_len: field("max_model_len").valueAsNumber,
+    max_num_seqs: field("max_num_seqs").valueAsNumber,
+    auto_start: models.get(selectedId)?.auto_start ?? false,
     enable_auto_tool_choice: toolChoice.value === "" ? null : toolChoice.value === "true",
     tool_call_parser: toolChoice.value === "true" ? toolParser.value.trim() || null : null,
+    memory_mode: memoryMode.value,
+    cpu_offload_gb: memoryMode.value === "vram_ram" ? offload.valueAsNumber : null,
+    ...(selectedId === "default" ? {} : { port: portField.valueAsNumber }),
   };
-
-  const response = await putConfig(config);
-
-  await requireOk(response, "No se pudo guardar la configuración");
-
-  currentConfig = config;
-
-  document.getElementById("config-message").textContent =
-    "Configuración guardada. Reinicia vLLM para aplicarla.";
 }
 
-async function applyConfig() {
-  const message = document.getElementById("config-message");
+async function runOperation(message, operation) {
+  if (busy) return;
+  busy = true;
+  message.textContent = "";
+  updateControls();
   try {
-    await saveConfig();
+    await operation();
   } catch (error) {
     message.textContent = error.message;
-    return;
-  }
-
-  try {
-    const response = await serviceAction("restart");
-    await requireOk(response, "No se pudo reiniciar vLLM");
-    message.textContent = "Reinicio solicitado. Esperando a que el modelo esté disponible.";
-  } catch (error) {
-    message.textContent = `Configuración guardada. Error al reiniciar vLLM: ${error.message}`;
+  } finally {
+    busy = false;
+    updateControls();
   }
 }
 
-loadConfig().catch((error) => {
-  console.error(error);
+async function control(id, command) {
+  const response = await serviceAction(id, command);
+  await requireOk(response, "No se pudo controlar el servicio");
+  states.set(id, (await response.json()).state);
+  drawStatus();
+}
+
+function saveConfig(restart) {
+  runOperation(configMessage, async () => {
+    const config = readConfig();
+    const isNew = creating;
+    const response = isNew
+      ? await createModel({ ...config, id: modelIdField.value.trim() })
+      : await putConfig(selectedId, config);
+    await requireOk(response, "No se pudo guardar la configuración");
+    const saved = await response.json();
+    models.set(saved.id, saved);
+    selectModel(saved.id);
+
+    configMessage.textContent = isNew
+      ? "Modelo registrado."
+      : "Configuración guardada. Reinicia el modelo para aplicarla.";
+    if (restart) {
+      try {
+        await control(saved.id, isNew ? "start" : "restart");
+        configMessage.textContent = "Configuración guardada. Orden enviada a systemd.";
+      } catch (error) {
+        throw new Error(`Configuración guardada. ${error.message}`);
+      }
+    }
+  });
+}
+
+field("new-model").addEventListener("click", () => selectModel(""));
+selector.addEventListener("change", () => selectModel(selector.value));
+toolChoice.addEventListener("change", updateFields);
+memoryMode.addEventListener("change", updateFields);
+field("save-config").addEventListener("click", () => saveConfig(false));
+field("apply-config").addEventListener("click", () => saveConfig(true));
+
+field("delete-model").addEventListener("click", () => {
+  const id = selectedId;
+  if (!confirm(`¿Eliminar el modelo «${id}» del panel?`)) return;
+  runOperation(configMessage, async () => {
+    const response = await deleteModel(id);
+    await requireOk(response, "No se pudo eliminar el modelo");
+    models.delete(id);
+    states.delete(id);
+    selectModel("default");
+    configMessage.textContent = "Modelo eliminado.";
+  });
 });
 
-async function loadAutoStart() {
-  const response = await getAutoStart();
+autoStart.addEventListener("change", () => {
+  const enabled = autoStart.checked;
+  runOperation(serviceMessage, async () => {
+    try {
+      const response = await putAutoStart(selectedId, enabled);
+      await requireOk(response, "No se pudo actualizar el inicio automático");
+      autoStart.checked = (await response.json()).enabled;
+    } catch (error) {
+      autoStart.checked = !enabled;
+      throw error;
+    }
+  });
+});
 
-  if (!response.ok) {
-    throw new Error("No se pudo consultar el inicio automático");
-  }
-
-  const data = await response.json();
-
-  document.getElementById("autostart").checked = data.enabled;
+for (const button of serviceButtons) {
+  button.addEventListener("click", () => {
+    runOperation(serviceMessage, () => control(selectedId, button.dataset.serviceAction));
+  });
 }
 
-async function setAutoStart() {
-  const checkbox = document.getElementById("autostart");
-
-  const enabled = checkbox.checked;
-
-  try {
-    const response = await putAutoStart(enabled);
-
-    await requireOk(response, "No se pudo actualizar el inicio automático");
-  } catch (error) {
-    checkbox.checked = !enabled;
-    alert("Error: " + error.message);
-  }
-}
-
-loadAutoStart().catch(console.error);
-
+updateControls();
 updateMetrics();
 setInterval(updateMetrics, 3000);
 
-updateStatus();
-setInterval(updateStatus, 3000);
-
-for (const button of document.querySelectorAll("[data-service-action]")) {
-  button.addEventListener("click", () => action(button.dataset.serviceAction));
-}
-
-document.getElementById("autostart").addEventListener("change", setAutoStart);
-document.getElementById("apply-config").addEventListener("click", applyConfig);
-document.getElementById("save-config").addEventListener("click", () => {
-  saveConfig().catch((error) => {
-    document.getElementById("config-message").textContent = error.message;
-  });
+runOperation(serviceMessage, async () => {
+  const response = await getModels();
+  await requireOk(response, "No se pudo consultar el catálogo");
+  for (const model of await response.json()) models.set(model.id, model);
+  selectModel("default");
+  pollStates();
 });
