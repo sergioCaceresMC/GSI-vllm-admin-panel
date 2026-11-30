@@ -1,0 +1,21 @@
+[Unit]
+Description=LiteLLM inference gateway for local vLLM models
+After=network.target
+ConditionPathExists=/etc/vllm-admin/gateway.enabled
+ConditionPathExists=/var/lib/vllm-admin-gateway/routes.yaml
+
+[Service]
+User=vllm-gateway
+Group=vllm-gateway
+WorkingDirectory=/usr/local/libexec/vllm-admin-gateway
+EnvironmentFile=/etc/vllm-admin/gateway.env
+Environment=CONFIG_FILE_PATH=/var/lib/vllm-admin-gateway/routes.yaml
+Environment=LITELLM_LOCAL_MODEL_COST_MAP=True
+ExecStart=/opt/vllm-gateway/.venv/bin/python -m uvicorn server:app --host 0.0.0.0 --port 8000 --no-proxy-headers --timeout-graceful-shutdown 10
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

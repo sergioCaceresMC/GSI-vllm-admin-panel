@@ -14,6 +14,8 @@ def get_config():
 
 def save_config(payload):
     result = adapters.write_config(payload)
+    if result.returncode == 4:
+        raise ModelRequestFailed(409, result.stderr.strip())
     if result.returncode != 0:
         raise OperationFailed(result.stderr.strip())
 

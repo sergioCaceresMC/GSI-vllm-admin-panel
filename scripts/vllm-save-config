@@ -15,6 +15,7 @@ from pathlib import Path
 CONFIG_PATH = Path("/etc/vllm-admin/settings.json")
 
 MODELS_PATH = CONFIG_PATH.with_name("models.json")
+GATEWAY_MARKER = CONFIG_PATH.with_name("gateway.enabled")
 
 REQUIRED_KEYS = {
     "model",
@@ -169,10 +170,7 @@ def manage_model(request):
     unit = f"vllm@{model_id}.service"
     with MODELS_PATH.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            catalog = json.loads(MODELS_PATH.read_text())
-        except FileNotFoundError:
-            catalog = {}
+        catalog = read_catalog()
 
         previous = catalog.get(model_id)
         if action == "create":
@@ -191,6 +189,12 @@ def manage_model(request):
                 entry["port"] == port for key, entry in catalog.items() if key != model_id
             ):
                 raise RequestError("El puerto ya está reservado", 4)
+            if GATEWAY_MARKER.exists():
+                if port in {8000, 8001, 8080}:
+                    raise RequestError("El puerto está reservado por LiteLLM o el panel", 4)
+                primary = json.loads(CONFIG_PATH.read_text())
+                require_unique_name(config, [primary, *(entry for key, entry in catalog.items()
+                                                         if key != model_id)])
             if previous and previous["port"] != port:
                 require_stopped(unit)
             catalog[model_id] = {"port": port, **config}
@@ -220,13 +224,34 @@ def require_stopped(unit):
         raise RequestError("Detén el modelo antes de realizar esta operación", 4)
 
 
+def read_catalog():
+    try:
+        return json.loads(MODELS_PATH.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def require_unique_name(config, other_models):
+    name = config["served_model_name"]
+    if any(entry["served_model_name"] == name for entry in other_models):
+        raise RequestError(f"El Nombre API ya está en uso: {name}", 4)
+
+
+def save_primary(config):
+    validate(config)
+    with MODELS_PATH.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if GATEWAY_MARKER.exists():
+            require_unique_name(config, read_catalog().values())
+        write_json(CONFIG_PATH, config)
+
+
 def main():
     payload = json.load(sys.stdin)
     if sys.argv[1:] == ["--models"]:
         print(json.dumps(manage_model(payload)))
     elif not sys.argv[1:]:
-        validate(payload)
-        write_json(CONFIG_PATH, payload)
+        save_primary(payload)
     else:
         raise ValueError("Argumentos no válidos")
 

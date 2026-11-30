@@ -1,0 +1,9 @@
+[Unit]
+Description=Synchronize the local vLLM catalog with LiteLLM
+ConditionPathExists=/etc/vllm-admin/gateway.enabled
+
+[Service]
+Type=oneshot
+StateDirectory=vllm-admin-gateway
+ExecStart=/usr/bin/python3 /usr/local/libexec/vllm-admin-gateway/sync.py
+TimeoutStartSec=180s

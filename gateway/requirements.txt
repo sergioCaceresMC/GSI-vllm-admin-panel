@@ -1,0 +1,3 @@
+litellm[proxy]==1.111.1
+# LiteLLM imports Prisma when formatting certain API errors without a database.
+prisma==0.15.0
