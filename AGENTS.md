@@ -35,3 +35,5 @@ Use short, imperative Conventional Commit subjects such as `fix(metrics): handle
 Keep the unauthenticated dashboard bound to loopback. Preserve the restricted sudo commands and validated configuration helper documented in `README.md`. Keep credentials and host-specific configuration out of commits.
 
 When the settings schema changes, update the installed helper and restart `vllm-admin.service` before using the new fields. Changes to the tool-calling mode or parser take effect when `vllm.service` next starts. The explicit panel setting takes precedence over `VLLM_TOOL_CALL_PARSER`. The server default keeps the launcher's legacy behavior.
+
+For local commits, use [vllm-admin-commits](skills/vllm-admin-commits/SKILL.md).
