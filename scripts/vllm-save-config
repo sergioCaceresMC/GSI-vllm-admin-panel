@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 
+import fcntl
 import grp
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 CONFIG_PATH = Path("/etc/vllm-admin/settings.json")
+
+MODELS_PATH = CONFIG_PATH.with_name("models.json")
 
 REQUIRED_KEYS = {
     "model",
@@ -78,18 +82,14 @@ def validate(config):
         raise ValueError("Selecciona un analizador válido para las llamadas a herramientas")
 
 
-def main():
-    config = json.load(sys.stdin)
-
-    validate(config)
-
+def write_json(path, config):
     try:
-        existing = CONFIG_PATH.stat()
+        existing = path.stat()
         owner, group, mode = existing.st_uid, existing.st_gid, stat.S_IMODE(existing.st_mode)
     except FileNotFoundError:
         owner, group, mode = 0, grp.getgrnam("vllm-config").gr_gid, 0o640
 
-    directory = CONFIG_PATH.parent
+    directory = path.parent
 
     fd, temporary = tempfile.mkstemp(
         dir=directory,
@@ -105,16 +105,123 @@ def main():
             file.flush()
             os.fsync(file.fileno())
 
-        os.replace(temporary, CONFIG_PATH)
+        os.replace(temporary, path)
 
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
+class RequestError(ValueError):
+    def __init__(self, message, code=2):
+        super().__init__(message)
+        self.code = code
+
+
+def systemctl(action, unit):
+    result = subprocess.run(
+        ["/usr/bin/systemctl", action, unit],
+        capture_output=True, text=True, timeout=25,
+    )
+    output = result.stdout.strip()
+    if action == "is-active" and output in {
+        "active", "inactive", "failed", "activating", "deactivating", "reloading",
+    }:
+        return output
+    if action == "is-enabled" and output in {"enabled", "enabled-runtime", "disabled"}:
+        return output.startswith("enabled")
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Falló la operación de systemd")
+    return output
+
+
+def manage_model(request):
+    model_id = request["id"]
+    if (
+        not isinstance(model_id, str)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", model_id)
+        or model_id == "default"
+    ):
+        raise RequestError("Identificador de modelo no válido")
+
+    action = request["action"]
+    if action not in {
+        "create", "update", "delete", "start", "stop", "restart",
+        "status", "get-autostart", "enable", "disable",
+    }:
+        raise RequestError("Operación no válida")
+
+    unit = f"vllm@{model_id}.service"
+    with MODELS_PATH.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            catalog = json.loads(MODELS_PATH.read_text())
+        except FileNotFoundError:
+            catalog = {}
+
+        previous = catalog.get(model_id)
+        if action == "create":
+            if previous is not None:
+                raise RequestError("El identificador ya está registrado", 4)
+        elif previous is None:
+            raise RequestError("Modelo no encontrado", 3)
+
+        if action in {"create", "update"}:
+            config = request["config"].copy()
+            port = config.pop("port")
+            validate(config)
+            if type(port) is not int or not 1024 <= port <= 65535:
+                raise RequestError("Introduce un puerto entre 1024 y 65535")
+            if port in request["reserved_ports"] or any(
+                entry["port"] == port for key, entry in catalog.items() if key != model_id
+            ):
+                raise RequestError("El puerto ya está reservado", 4)
+            if previous and previous["port"] != port:
+                require_stopped(unit)
+            catalog[model_id] = {"port": port, **config}
+            write_json(MODELS_PATH, catalog)
+            return catalog[model_id]
+
+        if action == "delete":
+            require_stopped(unit)
+            if systemctl("is-enabled", unit):
+                raise RequestError("Desactiva el inicio automático antes de eliminar el modelo", 4)
+            del catalog[model_id]
+            write_json(MODELS_PATH, catalog)
+            return {}
+
+        if action in {"enable", "disable", "get-autostart"}:
+            if action != "get-autostart":
+                systemctl(action, unit)
+            return {"enabled": systemctl("is-enabled", unit)}
+
+        if action != "status":
+            systemctl(action, unit)
+        return {"active_state": systemctl("is-active", unit), "port": previous["port"]}
+
+
+def require_stopped(unit):
+    if systemctl("is-active", unit) not in {"inactive", "failed"}:
+        raise RequestError("Detén el modelo antes de realizar esta operación", 4)
+
+
+def main():
+    payload = json.load(sys.stdin)
+    if sys.argv[1:] == ["--models"]:
+        print(json.dumps(manage_model(payload)))
+    elif not sys.argv[1:]:
+        validate(payload)
+        write_json(CONFIG_PATH, payload)
+    else:
+        raise ValueError("Argumentos no válidos")
+
+
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except RequestError as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(error.code)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

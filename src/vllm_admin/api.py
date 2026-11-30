@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Request
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Path, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from . import application
-from .application import OperationFailed
+from .application import ModelRequestFailed, OperationFailed
 
 
 router = APIRouter(prefix="/api")
@@ -102,3 +104,80 @@ def get_autostart():
 def set_autostart(config: AutoStartConfig):
     application.set_autostart(config.enabled)
     return {"enabled": config.enabled, "message": "Inicio automático actualizado"}
+
+
+class RegisteredModelConfig(VLLMConfig):
+    port: int = Field(ge=1024, le=65535)
+
+
+class ModelUpdateConfig(VLLMConfig):
+    port: int | None = Field(default=None, ge=1024, le=65535)
+
+
+ModelID = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
+
+
+class ModelRegistration(RegisteredModelConfig):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+class ModelAction(BaseModel):
+    action: Literal["start", "stop", "restart", "status"]
+
+
+async def model_request_failed(_request: Request, exc: ModelRequestFailed):
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+
+@router.get("/models")
+def list_models():
+    return application.list_models()
+
+
+@router.post("/models", status_code=201)
+def create_model(config: ModelRegistration):
+    if config.id == "default":
+        raise ModelRequestFailed(409, "El identificador default está reservado")
+    return application.save_model(
+        config.id, config.model_dump(exclude={"id"}, exclude_none=True), create=True,
+    )
+
+
+@router.get("/models/{model_id}")
+def get_model(model_id: ModelID):
+    return application.get_model(model_id)
+
+
+@router.put("/models/{model_id}")
+def update_model(model_id: ModelID, config: ModelUpdateConfig):
+    if model_id != "default" and config.port is None:
+        raise ModelRequestFailed(422, "Introduce el puerto de inferencia")
+    return application.save_model(model_id, config.model_dump(exclude_none=True))
+
+
+@router.delete("/models/{model_id}", status_code=204)
+def delete_model(model_id: ModelID):
+    if model_id == "default":
+        raise ModelRequestFailed(409, "El modelo principal no se puede eliminar")
+    application.model_operation(model_id, "delete")
+    return Response(status_code=204)
+
+
+@router.post("/models/{model_id}/actions")
+def model_action(model_id: ModelID, command: ModelAction):
+    return application.model_action(model_id, command.action)
+
+
+@router.get("/models/{model_id}/status")
+def model_status(model_id: ModelID):
+    return application.model_action(model_id, "status")
+
+
+@router.get("/models/{model_id}/autostart")
+def get_model_autostart(model_id: ModelID):
+    return application.model_autostart(model_id)
+
+
+@router.put("/models/{model_id}/autostart")
+def set_model_autostart(model_id: ModelID, config: AutoStartConfig):
+    return application.model_autostart(model_id, config.enabled)

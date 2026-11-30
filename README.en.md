@@ -226,6 +226,25 @@ The helper validates input and atomically replaces the file while preserving its
 vllm-admin ALL=(root) NOPASSWD: /usr/local/sbin/vllm-save-config ""
 ```
 
+### Multiple models
+
+Install the instance unit, update the helper, and keep the existing sudoers rules. Add the exact rule for catalog operations.
+
+```bash
+sudo install -o root -g root -m 0644 systemd/vllm@.service /etc/systemd/system/vllm@.service
+sudo install -o root -g root -m 0755 scripts/vllm-save-config /usr/local/sbin/vllm-save-config
+sudo systemctl daemon-reload
+sudo systemctl restart vllm-admin.service
+```
+
+```sudoers
+vllm-admin ALL=(root) NOPASSWD: /usr/local/sbin/vllm-save-config --models
+```
+
+The existing model appears as `default`. Each additional model uses an explicit, unique inference port. Set `VLLM_ADMIN_PORT` in the panel environment if you change its port. The panel and primary engine must share the same `VLLM_PORT`. Instances inherit `VLLM_HOST` and health probes use loopback. Inference clients use `http://HOST:PORT/v1` for each model.
+
+List models with `GET /api/models`. Send `POST /api/models/{id}/actions` with `{"action":"start"}`, `stop`, `restart`, or `status`. Poll readiness through `GET /api/models/{id}/status` and set startup at boot through `PUT /api/models/{id}/autostart` with `{"enabled":true}`. Registration and editing contracts are available in `/docs`. Set each instance's GPU memory fraction to suit the shared GPU and check each port for readiness before sending requests.
+
 ### Automatic tool calling
 
 Under **Configuración de vLLM**, choose a mode for **Llamadas automáticas a herramientas**:

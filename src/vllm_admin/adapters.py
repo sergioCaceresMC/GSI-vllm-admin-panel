@@ -32,9 +32,9 @@ def systemctl(*args):
     )
 
 
-def health_ready():
+def health_ready(port=None):
     try:
-        port = int(os.environ.get("VLLM_PORT", "8000"))
+        port = inference_port() if port is None else port
         if not 1 <= port <= 65535:
             return False
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as response:
@@ -81,3 +81,28 @@ def read_metrics():
         },
         "gpu": gpu,
     }
+
+
+def inference_port():
+    return int(os.environ.get("VLLM_PORT", "8000"))
+
+
+def admin_port():
+    return int(os.environ.get("VLLM_ADMIN_PORT", "8080"))
+
+
+def read_models():
+    try:
+        return json.loads(Path("/etc/vllm-admin/models.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def manage_model(model_id, action, **fields):
+    return subprocess.run(
+        ["sudo", "-n", "/usr/local/sbin/vllm-save-config", "--models"],
+        input=json.dumps({"id": model_id, "action": action, **fields}),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )

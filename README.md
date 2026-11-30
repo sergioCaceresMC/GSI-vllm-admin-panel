@@ -226,6 +226,25 @@ El helper valida la entrada y reemplaza el archivo de forma atómica, conservand
 vllm-admin ALL=(root) NOPASSWD: /usr/local/sbin/vllm-save-config ""
 ```
 
+### Varios modelos
+
+Instala la unidad de instancias y actualiza el helper. Conserva las reglas sudo existentes y añade la regla exacta para el catálogo.
+
+```bash
+sudo install -o root -g root -m 0644 systemd/vllm@.service /etc/systemd/system/vllm@.service
+sudo install -o root -g root -m 0755 scripts/vllm-save-config /usr/local/sbin/vllm-save-config
+sudo systemctl daemon-reload
+sudo systemctl restart vllm-admin.service
+```
+
+```sudoers
+vllm-admin ALL=(root) NOPASSWD: /usr/local/sbin/vllm-save-config --models
+```
+
+El modelo existente aparece como `default`. Cada modelo adicional usa un puerto de inferencia explícito y único. Si cambias el puerto del panel, configura también `VLLM_ADMIN_PORT` en su entorno. El panel y el motor principal deben compartir el valor de `VLLM_PORT`. Las instancias nuevas heredan `VLLM_HOST` y se consultan por loopback. Los clientes de inferencia usan `http://HOST:PUERTO/v1` para cada modelo.
+
+Consulta el catálogo en `GET /api/models`. Para gestionar un modelo, envía `POST /api/models/{id}/actions` con `{"action":"start"}`, `stop`, `restart` o `status`. Consulta la disponibilidad con `GET /api/models/{id}/status` y configura el inicio automático con `PUT /api/models/{id}/autostart` y `{"enabled":true}`. Los contratos de alta y edición están disponibles en `/docs`. Ajusta la fracción de VRAM de cada instancia al compartir GPU y comprueba la disponibilidad de cada puerto antes de enviar peticiones.
+
 ### Llamadas automáticas a herramientas
 
 En **Configuración de vLLM**, elige el modo de **Llamadas automáticas a herramientas**:

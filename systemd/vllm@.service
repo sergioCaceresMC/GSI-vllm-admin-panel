@@ -1,0 +1,17 @@
+[Unit]
+Description=vLLM inference engine (%i)
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/vllm-admin/vllm.env
+User=vllm-engine
+Group=vllm-engine
+SupplementaryGroups=vllm-config
+WorkingDirectory=/var/lib/vllm
+Environment=HOME=/var/lib/vllm
+Environment=VLLM_BIN=/var/lib/vllm/.venv/bin/vllm
+ExecStart=/usr/bin/python3 /opt/vllm-admin/start-vllm.py %i
+
+[Install]
+WantedBy=multi-user.target
